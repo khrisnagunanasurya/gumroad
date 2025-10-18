@@ -49,12 +49,92 @@ var Evaporate = function(config){
     retryBackoffPower: 2,
     maxRetryBackoffSecs: 300,
     progressIntervalMS: 1000,
-    maxFileSize: null
+    maxFileSize: null,
+    serverTimeTimeout: 10000,
+    signatureTimeout: 30000,
+    uploadTimeout: 300000,
+    refreshServerTimeIntervalMS: 300000
 
 
   }, config);
 
 //con.simulateStalling =  true
+
+  var cachedServerTime = null;
+  var cachedClientTime = null;
+  var serverTimeRefreshInterval = null;
+
+  function getCurrentServerTime() {
+    if (cachedServerTime && cachedClientTime) {
+      var currentClientTime = new Date().getTime();
+      var elapsedMs = currentClientTime - cachedClientTime;
+      var serverDate = new Date(new Date(cachedServerTime).getTime() + elapsedMs);
+      return serverDate.toUTCString();
+    }
+    l.w('Server time not cached, falling back to client time');
+    return new Date().toUTCString();
+  }
+
+  function fetchServerTime(attemptNumber) {
+    attemptNumber = attemptNumber || 0;
+
+    if (!con.fetchCurrentServerTimeUrl) {
+      return;
+    }
+
+    var xhr = new XMLHttpRequest();
+    xhr.timeout = con.serverTimeTimeout;
+
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState == 4) {
+        if (xhr.status == 200 && xhr.responseText) {
+          cachedServerTime = xhr.responseText;
+          cachedClientTime = new Date().getTime();
+          l.d('Server time cached:', cachedServerTime);
+        } else if (attemptNumber < 3) {
+          var retryDelay = 1000 * Math.pow(2, attemptNumber);
+          l.w('Failed to fetch server time (attempt ' + (attemptNumber + 1) + '), retrying in ' + retryDelay + 'ms');
+          setTimeout(function() {
+            fetchServerTime(attemptNumber + 1);
+          }, retryDelay);
+        } else {
+          l.w('Failed to fetch server time after ' + (attemptNumber + 1) + ' attempts, will use client time');
+        }
+      }
+    };
+
+    xhr.ontimeout = function() {
+      l.w('Server time request timed out after ' + con.serverTimeTimeout + 'ms');
+      if (attemptNumber < 3) {
+        var retryDelay = 1000 * Math.pow(2, attemptNumber);
+        setTimeout(function() {
+          fetchServerTime(attemptNumber + 1);
+        }, retryDelay);
+      }
+    };
+
+    xhr.onerror = function() {
+      l.w('Server time request error');
+      if (attemptNumber < 3) {
+        var retryDelay = 1000 * Math.pow(2, attemptNumber);
+        setTimeout(function() {
+          fetchServerTime(attemptNumber + 1);
+        }, retryDelay);
+      }
+    };
+
+    xhr.open('GET', con.fetchCurrentServerTimeUrl, true);
+    xhr.send();
+  }
+
+  fetchServerTime();
+
+  if (con.fetchCurrentServerTimeUrl && con.refreshServerTimeIntervalMS) {
+    serverTimeRefreshInterval = setInterval(function() {
+      l.d('Refreshing server time');
+      fetchServerTime();
+    }, con.refreshServerTimeIntervalMS);
+  }
 
   _.uploadInitiated = function(id) {
 
@@ -572,16 +652,7 @@ var Evaporate = function(config){
 
       l.d('setupRequest()',requester);
 
-      var dateString = new Date().toUTCString();
-
-      if (con.fetchCurrentServerTimeUrl) {
-        dateString = $.ajax({
-          type: "GET",
-          url: con.fetchCurrentServerTimeUrl,
-          async: false,
-          cache: false
-        }).responseText;
-      }
+      var dateString = getCurrentServerTime();
 
       requester.dateString = dateString;
       requester.x_amz_headers = extend(requester.x_amz_headers,{
@@ -591,6 +662,7 @@ var Evaporate = function(config){
       requester.onGotAuth = function (){
 
         var xhr = new XMLHttpRequest();
+        xhr.timeout = con.uploadTimeout;
         xhrs.push(xhr);
         requester.awsXhr = xhr;
         var payload = requester.toSend ? requester.toSend() : null;
@@ -632,6 +704,13 @@ var Evaporate = function(config){
 
         xhr.onerror = function(){requester.onErr(xhr,true);};
 
+        xhr.ontimeout = function(){
+          var msg = 'S3 upload timed out after ' + con.uploadTimeout + 'ms for ' + requester.step;
+          l.w(msg);
+          me.warn(msg);
+          requester.onErr(xhr,true);
+        };
+
         if (typeof requester.onProgress == 'function'){
           xhr.upload.onprogress = function(evt){
             requester.onProgress(evt);
@@ -652,6 +731,7 @@ var Evaporate = function(config){
 
       l.d('authorizedSend() ' + authRequester.step);
       var xhr = new XMLHttpRequest();
+      xhr.timeout = con.signatureTimeout;
       xhrs.push(xhr);
       authRequester.authXhr = xhr;
       var url = con.signerUrl+'?to_sign='+makeStringToSign(authRequester);
@@ -684,6 +764,13 @@ var Evaporate = function(config){
 
       xhr.onerror = function(){
         warnMsg = 'failed to get authorization (onerror) for ' + authRequester.step + '.  xhr.status: ' + xhr.status + '.  xhr.response: ' + xhr.response;
+        l.w(warnMsg);
+        me.warn(warnMsg);
+        authRequester.onFailedAuth(xhr);
+      };
+
+      xhr.ontimeout = function(){
+        warnMsg = 'Signature request timed out after ' + con.signatureTimeout + 'ms for ' + authRequester.step;
         l.w(warnMsg);
         me.warn(warnMsg);
         authRequester.onFailedAuth(xhr);

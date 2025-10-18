@@ -19,6 +19,10 @@ declare module "$vendor/evaporate.cjs" {
       bucket: string;
       fetchCurrentServerTimeUrl: string;
       maxFileSize?: number;
+      serverTimeTimeout?: number;
+      signatureTimeout?: number;
+      uploadTimeout?: number;
+      refreshServerTimeIntervalMS?: number;
     });
 
     add(params: UploadParams): string | number;

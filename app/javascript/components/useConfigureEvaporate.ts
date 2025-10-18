@@ -21,6 +21,10 @@ export const useConfigureEvaporate = (props: Props) => {
         bucket,
         fetchCurrentServerTimeUrl: Routes.s3_utility_current_utc_time_string_path(),
         maxFileSize: MAX_FILE_SIZE,
+        serverTimeTimeout: 10000,
+        signatureTimeout: 30000,
+        uploadTimeout: 300000,
+        refreshServerTimeIntervalMS: 300000,
       }),
     [props.aws_access_key_id, bucket],
   );

@@ -44,6 +44,21 @@ describe S3UtilityController do
     end
   end
 
+  describe "GET current_utc_time_string" do
+    it "returns server time in HTTP date format" do
+      get :current_utc_time_string
+
+      expect(response).to be_successful
+      expect(response.body).to match(/\w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} GMT/)
+    end
+
+    it "returns a valid date that can be parsed" do
+      get :current_utc_time_string
+
+      expect { Time.httpdate(response.body) }.not_to raise_error
+    end
+  end
+
   describe "GET cdn_url_for_blob" do
     it "returns blob cdn url with valid key" do
       blob = ActiveStorage::Blob.create_and_upload!(io: fixture_file_upload("smilie.png"), filename: "smilie.png")
